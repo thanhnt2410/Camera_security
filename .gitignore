@@ -1,0 +1,15 @@
+enrolled_faces/
+database/
+.vscode/
+*.db
+Miniconda3-latest-Linux-x86_64.sh
+*.sh
+
+__pycache__/
+*.pyc
+*.onnx
+*.pt
+*.pth
+.env
+serviceAccountKey.json
+*.json

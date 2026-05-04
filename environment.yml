@@ -1,0 +1,53 @@
+# =============================================================================
+# Conda Environment for Dual Camera Security Monitor
+# CUDA support for RTX 3060 (CUDA 11.8 / 12.x)
+#
+# SETUP:
+#   conda env create -f environment.yml
+#   conda activate security_cam
+#
+# Then install remaining pip packages:
+#   pip install insightface onnxruntime-gpu pymongo ultralytics scipy
+# =============================================================================
+
+name: security_cam
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  # Python
+  - python=3.10
+
+  # PyTorch with CUDA 11.8 (compatible with RTX 3060)
+  - pytorch>=2.1.0
+  - torchvision
+  - pytorch-cuda=11.8
+
+  # OpenCV
+  - opencv>=4.8.0
+
+  # Scientific computing
+  - numpy>=1.24
+  - scipy>=1.11
+
+  # PyQt5
+  - pyqt=5.15
+
+  # Pip-only packages
+  - pip
+  - pip:
+      # YOLOv8
+      - ultralytics>=8.0.0
+
+      # InsightFace (RetinaFace + ArcFace)
+      - insightface>=0.7.3
+      - onnxruntime-gpu>=1.16.0    # GPU inference for InsightFace
+
+      # MongoDB driver
+      - pymongo>=4.6.0
+
+      # Utilities
+      - scipy>=1.11.0
