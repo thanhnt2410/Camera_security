@@ -1,5 +1,6 @@
 
 import cv2
+from PIL import Image, ImageDraw, ImageFont
 import queue
 import time
 import numpy as np
@@ -36,7 +37,30 @@ except ImportError:
     MONGO_AVAILABLE = False
     print("[WARNING] pymongo not installed. Database disabled.")
 
+def draw_unicode_text(
+    img,
+    text,
+    position,
+    font_size=28,
+    color=(255, 255, 255)
+):
+    """
+    Vẽ text Unicode (Tiếng Việt) lên frame OpenCV
+    """
+    img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    draw = ImageDraw.Draw(img_pil)
 
+    try:
+        font = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            font_size
+        )
+    except:
+        font = ImageFont.load_default()
+
+    draw.text(position, text, font=font, fill=color)
+
+    return cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
 class AlertStorage:
     @staticmethod
     def save_alert(frame, event_type, confidence):
@@ -164,6 +188,7 @@ class IntrusionDetectionThread(QThread):
             min_hits=3,
             iou_threshold=0.3
         )
+        self.yolo_conf = CONFIG["yolo_conf"]
 
         # ✅ FIX: Dùng set thay dict – chỉ lưu track_id đã alert, không cần timestamp.
         # SORT không tái sử dụng track_id trong cùng một session nên không cần cleanup.
@@ -186,6 +211,9 @@ class IntrusionDetectionThread(QThread):
 
     def set_roi(self, points: List[Tuple[float, float]]):
         self.roi_points = points
+    def set_conf(self, conf: float):
+        self.yolo_conf = conf
+        print(f"[Cam1] YOLO confidence updated: {conf}")
 
     def _roi_to_pixels(self, frame_shape: Tuple) -> np.ndarray:
         h, w = frame_shape[:2]
@@ -226,7 +254,7 @@ class IntrusionDetectionThread(QThread):
                 try:
                     results = self.model(
                         frame,
-                        conf=CONFIG["yolo_conf"],
+                        conf=self.yolo_conf,
                         classes=[0],
                         device=CONFIG["device"],
                         verbose=False
@@ -433,7 +461,7 @@ class FaceRecognitionThread(QThread):
     recognition_event = pyqtSignal(str)
     stats_update = pyqtSignal(int, int)
 
-    RECOGNITION_INTERVAL = 1
+    RECOGNITION_INTERVAL = 2
 
     def __init__(self, grabber: FrameGrabberThread):
         super().__init__()
@@ -504,6 +532,7 @@ class FaceRecognitionThread(QThread):
 
     def set_threshold(self, value: float):
         self.threshold = value
+        print(f"[Cam2] Recognition threshold updated: {value:.2f}")
 
     # ── Face matching ────────────────────────────────────────────────────────
 
@@ -566,165 +595,6 @@ class FaceRecognitionThread(QThread):
 
         return result
 
-    # ── Main loop ────────────────────────────────────────────────────────────
-
-    # def run(self):
-    #     self._running = True
-    #     self._frame_count = 0
-
-    #     while self._running:
-    #         frame = self.grabber.get_frame()
-    #         if frame is None:
-    #             time.sleep(0.01)
-    #             continue
-
-    #         self._frame_count += 1
-    #         annotated = frame.copy()
-    #         faces_detected = 0
-    #         recognized = 0
-
-    #         if self.face_app is None:
-    #             self.frame_ready.emit(annotated)
-    #             self.stats_update.emit(0, 0)
-    #             continue
-
-    #         try:
-    #             # ── 1. Chạy InsightFace mỗi RECOGNITION_INTERVAL frame ──────
-    #             if self._frame_count % self.RECOGNITION_INTERVAL == 0:
-    #                 self._last_faces = self.face_app.get(frame)
-
-    #             current_faces = self._last_faces
-    #             faces_detected = len(current_faces)
-
-    #             # ── 2. Chuẩn bị detection boxes cho SORT tracker ─────────────
-    #             if faces_detected > 0:
-    #                 dets = np.array(
-    #                     [face.bbox for face in current_faces],
-    #                     dtype=np.float32
-    #                 )
-    #             else:
-    #                 dets = np.empty((0, 4), dtype=np.float32)
-
-    #             # ── 3. Cập nhật tracker ──────────────────────────────────────
-    #             tracks = self._tracker.update(dets)
-
-    #             active_track_ids = set()
-    #             if len(tracks) > 0:
-    #                 active_track_ids = {int(t[4]) for t in tracks}
-
-    #             # ── 4. Ghép face object với track ────────────────────────────
-    #             face_by_track = self._associate_faces_to_tracks(tracks, current_faces)
-
-    #             # ── 5. Cập nhật TrackRecord & vẽ lên frame ───────────────────
-    #             for track in tracks:
-    #                 tx1, ty1, tx2, ty2, tid_f = track
-    #                 tid = int(tid_f)
-    #                 tx1, ty1, tx2, ty2 = int(tx1), int(ty1), int(tx2), int(ty2)
-
-    #                 record = self._get_or_create_record(tid)
-
-    #                 if tid in face_by_track:
-    #                     face = face_by_track[tid]
-    #                     record.mark_face_seen()
-
-    #                     # 🚀 VỊ TRÍ THÊM MỚI: Kiểm tra chất lượng ảnh/khoảng cách
-    #                     quality_ok = self.is_high_quality(face, min_face_size=110)
-
-    #                     if quality_ok and record.state != "KNOWN":
-    #                         # Chỉ khi đủ gần và rõ mới tiến hành bầu chọn danh tính
-    #                         raw_name, sim = self._match_face(face.embedding)
-    #                         record.add_vote(raw_name, sim)
-    #                 # if record.state != "KNOWN":
-    #                 #     raw_name, sim = self._match_face(face.embedding)
-    #                 #     record.add_vote(raw_name, sim)
-
-    #                     if hasattr(face, 'kps') and face.kps is not None:
-    #                         box_color_kps = (0, 255, 150) if record.state == "KNOWN" else (0, 165, 255)
-    #                         for kp in face.kps.astype(int):
-    #                             cv2.circle(annotated, tuple(kp), 2, box_color_kps, -1)
-
-    #                 else:
-    #                     record.mark_face_lost()
-    #                     if record.should_reset_identity():
-    #                         record.reset_identity()
-
-    #                 # ── Xác định màu & label dựa trên state ─────────────────
-    #                 if record.state == "KNOWN":
-    #                     box_color = (0, 255, 150)
-    #                     label = f"{record.confirmed_name} ({record.best_similarity:.2f})"
-    #                     recognized += 1
-
-    #                 elif record.state == "UNKNOWN":
-    #                     box_color = (0, 165, 255)
-    #                     if not quality_ok:
-    #                         label = "Waiting (Too far)"
-    #                     else:
-    #                         votes = sum(record._votes.values())
-    #                         label = f"Verifying... {votes}/{TrackRecord.CONFIRM_VOTES}"
-
-    #                     # ✅ FIX: Chỉ gửi FCM 1 lần duy nhất cho mỗi track_id.
-    #                     # record.fcm_sent được reset khi reset_identity() được gọi
-    #                     # (mặt biến mất > FACE_LOST_TTL frame), cho phép người mới
-    #                     # vào cùng track_id kích hoạt lại cảnh báo.
-    #                     if not record.fcm_sent and record.frames_without_face == 0:
-    #                         record.fcm_sent = True
-    #                         AlertStorage.save_alert(annotated, "unknown_face", record.best_similarity)
-    #                         send_fcm(
-    #                             "⚠️ NGƯỜI LẠ PHÁT HIỆN",
-    #                             f"Camera 2 phát hiện khuôn mặt chưa đăng ký ({record.best_similarity:.2f})"
-    #                         )
-
-    #                 else:
-    #                     # PENDING
-    #                     box_color = (180, 180, 0)
-    #                     votes_done = sum(record._votes.values())
-    #                     label = f"Verifying... {votes_done}/{TrackRecord.CONFIRM_VOTES}"
-
-    #                 # ── Vẽ bbox track ────────────────────────────────────────
-    #                 cv2.rectangle(annotated, (tx1, ty1), (tx2, ty2), box_color, 4)
-
-    #                 cv2.putText(annotated, f"#{tid}", (tx2 - 30, ty1 - 5),
-    #                             cv2.FONT_HERSHEY_SIMPLEX, 2, box_color, 2)
-
-    #                 (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
-    #                 cv2.rectangle(annotated, (tx1, ty2 + 2), (tx1 + lw + 4, ty2 + lh + 10), box_color, 2)
-    #                 cv2.putText(annotated, label, (tx1 + 2, ty2 + lh + 6),
-    #                             cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 0), 2)
-
-    #             # ── 6. Log recognition event ─────────────────────────────────
-    #             for tid, record in self._track_records.items():
-    #                 if (record.state == "KNOWN" and
-    #                         record.frames_without_face == 0 and
-    #                         record.hits_logged_at != record.hits_total):
-    #                     self.recognition_event.emit(
-    #                         f"[{datetime.now().strftime('%H:%M:%S')}] "
-    #                         f"Đã nhận diện: {record.confirmed_name} "
-    #                         f"(track #{tid}, sim={record.best_similarity:.3f})"
-    #                     )
-    #                     record.hits_logged_at = record.hits_total
-
-    #             # ── 7. Dọn TrackRecord cũ ────────────────────────────────────
-    #             self._cleanup_old_records(active_track_ids)
-
-    #         except Exception as e:
-    #             cv2.putText(annotated, f"FaceRec Error: {str(e)[:50]}",
-    #                         (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 255), 2)
-
-    #         # ── Overlay thông tin ─────────────────────────────────────────
-    #         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    #         cv2.putText(annotated, ts, (8, annotated.shape[0] - 8),
-    #                     cv2.FONT_HERSHEY_SIMPLEX, 2, (200, 200, 200), 2)
-    #         cv2.putText(
-    #             annotated,
-    #             f"Faces: {faces_detected} | Recognized: {recognized} | "
-    #             f"Tracks: {len(active_track_ids)} | DB: {len(self.db_embeddings)}",
-    #             (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 2
-    #         )
-    #         cv2.putText(annotated, f"Threshold: {self.threshold:.2f}",
-    #                     (8, 44), cv2.FONT_HERSHEY_SIMPLEX, 2, (180, 180, 255), 2)
-
-    #         self.frame_ready.emit(annotated)
-    #         self.stats_update.emit(faces_detected, recognized)
     def run(self):
         self._running = True
         self._frame_count = 0
@@ -748,21 +618,31 @@ class FaceRecognitionThread(QThread):
             try:
                 # ── 1. Detect mặt mỗi interval ──
                 if self._frame_count % self.RECOGNITION_INTERVAL == 0:
-                    self._last_faces = self.face_app.get(frame)
-
-                current_faces = self._last_faces
-                faces_detected = len(current_faces)
-
-                # ── 2. Chuẩn bị cho Tracker ──
-                if faces_detected > 0:
-                    dets = np.array([face.bbox for face in current_faces], dtype=np.float32)
+                    current_faces = self.face_app.get(frame)
+                    self._last_faces = current_faces
+                    if len(current_faces) > 0:
+                        dets = np.array([face.bbox for face in current_faces], dtype=np.float32)
+                    else:
+                        dets = np.empty((0, 4), dtype=np.float32)
                 else:
+                    # Frame này KHÔNG chạy nhận diện (Nghỉ để tăng FPS)
+                    current_faces = self._last_faces
+                    # QUAN TRỌNG: Truyền mảng rỗng để SORT tự dự đoán trượt theo quán tính, 
+                    # không nạp lại tọa độ cũ làm hỏng vận tốc của Kalman Filter.
                     dets = np.empty((0, 4), dtype=np.float32)
+
+                faces_detected = len(current_faces)
 
                 # ── 3. Cập nhật Tracker ──
                 tracks = self._tracker.update(dets)
                 active_track_ids = {int(t[4]) for t in tracks} if len(tracks) > 0 else set()
-                face_by_track = self._associate_faces_to_tracks(tracks, current_faces)
+                # Phải cẩn thận khi associate nếu frame này không có detections mới
+                if self._frame_count % self.RECOGNITION_INTERVAL == 0:
+                    face_by_track = self._associate_faces_to_tracks(tracks, current_faces)
+                    self._last_face_by_track = face_by_track # Lưu cache lại
+                else:
+                    # Dùng lại kết quả associate của frame trước đó
+                    face_by_track = getattr(self, '_last_face_by_track', {})
 
                 # ── 4. Xử lý từng Track ──
                 for track in tracks:
@@ -778,12 +658,14 @@ class FaceRecognitionThread(QThread):
                         record.mark_face_seen()
                         
                         # KIỂM TRA CHẤT LƯỢNG/KHOẢNG CÁCH
-                        quality_ok = self.is_high_quality(face, min_face_size=110)
+                        quality_ok, reason = self.is_high_quality(face, min_face_size=110)
 
                         if quality_ok and record.state != "KNOWN":
                             # Chỉ thực hiện nhận diện khi mặt đủ lớn và chưa xác định được danh tính
                             raw_name, sim = self._match_face(face.embedding)
                             record.add_vote(raw_name, sim)
+                        if not quality_ok:
+                            label = f"Waiting ({reason})"
 
                         # Vẽ Landmark (Keypoints)
                         if hasattr(face, 'kps') and face.kps is not None:
@@ -824,10 +706,19 @@ class FaceRecognitionThread(QThread):
                     cv2.putText(annotated, f"#{tid}", (tx2 - 40, ty1 - 10), 
                                 cv2.FONT_HERSHEY_SIMPLEX, 2, box_color, 3)
                     
-                    (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+                    # (lw, lh), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+                    lw = len(label) * 18
+                    lh = 40
                     cv2.rectangle(annotated, (tx1, ty2), (tx1 + lw + 10, ty2 + lh + 15), box_color, -1)
-                    cv2.putText(annotated, label, (tx1 + 5, ty2 + lh + 5), 
-                                cv2.FONT_HERSHEY_SIMPLEX, 3, (255, 255, 255), 3)
+                    # cv2.putText(annotated, label, (tx1 + 5, ty2 + lh + 5), 
+                    #             cv2.FONT_HERSHEY_SIMPLEX, 3, (255, 255, 255), 3)
+                    annotated = draw_unicode_text(
+                        annotated,
+                        label,
+                        (tx1 + 15, ty2 + 15),
+                        font_size=72,
+                        color=(255, 255, 255)
+                    )
 
                 # ── 7. Logic sự kiện & Dọn dẹp ──
                 for tid, rec in self._track_records.items():

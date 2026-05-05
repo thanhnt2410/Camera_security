@@ -594,14 +594,17 @@ class MainWindow(QMainWindow):
         val = v / 100
         self.yolo_conf_label.setText(f"{val:.2f}")
         CONFIG["yolo_conf"] = val
+        print(f"[GUI] YOLO conf -> {val}")
         if self.detector1:
-            self.detector1.model_conf = val
+            self.detector1.set_conf(val)
 
     def _update_threshold(self, v):
         val = v / 100
         self.thresh_label.setText(f"{val:.2f}")
+        CONFIG["face_threshold"] = val
         if self.recognizer2:
             self.recognizer2.set_threshold(val)
+        print(f"[GUI] Face threshold -> {val:.2f}")
 
     def _start_all(self):
         # CONFIG["cam1_url"] = self.cam1_url.text().strip()
